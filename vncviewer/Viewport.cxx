@@ -146,11 +146,13 @@ Viewport::Viewport(int w, int h, CConn* cc_)
 
   // Make sure we have an initial blank cursor set
   setCursor();
+  fileDragController = installMappedFileDrag(this);
 }
 
 
 Viewport::~Viewport()
 {
+  removeMappedFileDrag(fileDragController);
   // Unregister all timeouts in case they get a change tro trigger
   // again later when this object is already gone.
   Fl::remove_timeout(handlePointerTimeout, this);
@@ -431,26 +433,7 @@ int Viewport::handle(int event)
   int buttonMask, wheelMask;
 
   switch (event) {
-  case FL_DND_ENTER:
-  case FL_DND_DRAG:
-    return mappedFileDropEnabled() ? 1 : 0;
-  case FL_DND_LEAVE:
-    pendingFileDrop = false;
-    return mappedFileDropEnabled() ? 1 : 0;
-  case FL_DND_RELEASE:
-    if (!mappedFileDropEnabled()) return 0;
-    fileDropX = Fl::event_x() - x();
-    fileDropY = Fl::event_y() - y();
-    pendingFileDrop = true;
-    return 1;
   case FL_PASTE:
-    if (pendingFileDrop) {
-      pendingFileDrop = false;
-      if (mappedFileDropEnabled())
-        submitMappedFileDrop(Fl::event_text(), Fl::event_length(),
-                             fileDropX, fileDropY);
-      return 1;
-    }
     if (!core::isValidUTF8(Fl::event_text(), Fl::event_length())) {
       vlog.error("Invalid UTF-8 sequence in system clipboard");
       // Reset the state as if we don't have any clipboard data at all

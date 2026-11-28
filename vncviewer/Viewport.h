@@ -122,9 +122,7 @@ private:
   bool firstLEDState;
 
   bool pendingClientClipboard;
-  bool pendingFileDrop = false;
-  int fileDropX = 0;
-  int fileDropY = 0;
+  void* fileDragController = nullptr;
 
   int clipboardSource;
 

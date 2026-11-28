@@ -54,6 +54,16 @@ class Boundaries(unittest.TestCase):
                     with self.assertRaises(urllib.error.HTTPError) as caught:
                         urllib.request.urlopen(request, timeout=3)
                     self.assertEqual(caught.exception.code, status)
+                drag_id = 'deadbeef' * 4
+                request = urllib.request.Request(base + '/cancel', data=drag_id.encode(),
+                    headers={'X-VNC-Drop-Token': 't' * 40})
+                self.assertTrue(json.loads(urllib.request.urlopen(request).read())['cancelled'])
+                request = urllib.request.Request(base + '/begin',
+                    data=(drag_id + '\n' + temporary).encode(),
+                    headers={'X-VNC-Drop-Token': 't' * 40})
+                with self.assertRaises(urllib.error.HTTPError) as caught:
+                    urllib.request.urlopen(request)
+                self.assertEqual(caught.exception.code, 400)
             finally:
                 proc.terminate()
                 proc.wait(timeout=3)

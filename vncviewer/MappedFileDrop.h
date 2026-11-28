@@ -3,6 +3,8 @@
 
 // The bridge is opt-in and carries file metadata outside the RFB stream.
 bool mappedFileDropEnabled();
-void submitMappedFileDrop(const char* data, int length, int x, int y);
+class Fl_Widget;
+void* installMappedFileDrag(Fl_Widget* viewport);
+void removeMappedFileDrag(void* controller);
 
 #endif

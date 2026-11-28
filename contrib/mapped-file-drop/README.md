@@ -9,42 +9,59 @@ base are not merged into the prototype.
 
 ## Behavior
 
-The Windows viewer accepts file drops when `MappedFileDropConfig` is set.
-FLTK supplies the Windows filenames at release. The viewer normalizes each
-path, selects the longest matching mapping prefix, and sends Linux paths and
-framebuffer coordinates to a loopback HTTP endpoint through SSH forwarding.
-An asynchronous worker keeps the viewer event loop responsive.
+The Windows viewer installs a native OLE `IDropTarget` when
+`MappedFileDropConfig` is set. It reads `CF_HDROP` filenames at drag entry,
+normalizes each path, selects the longest matching mapping prefix, and starts
+a live drag session through an authenticated loopback HTTP endpoint forwarded
+by SSH. A worker coalesces motion updates and keeps network and filesystem
+operations off the viewer's UI thread.
 
 The Linux helper verifies that the paths resolve to readable regular files
-inside configured roots. It finds the XDND-aware window at the drop point,
+inside configured roots. It finds the XDND-aware window at the hover point,
 owns `XdndSelection`, and offers `text/uri-list` using the copy action. It
 handles selection requests and waits for `XdndFinished`. Chromium needs
 repeated stationary `XdndPosition` messages while its renderer resolves
-acceptance. The request times out after eight seconds.
+acceptance. Target changes send leave/enter messages. Each target entry uses
+a new source XID so late replies cannot be mistaken for the current target.
+The native Windows cursor uses cached acceptance for the current coordinates.
+Mouse release sends `XdndDrop` only after acceptance. Completion is polled
+asynchronously for up to five minutes, allowing normal file-manager copy
+confirmation dialogs. Escape or leaving the viewer cancels an unreleased
+drag. Hover sessions expire after five seconds without client updates.
 
-The helper does not inject button events or grab pointer/keyboard input.
-The browser reads file contents through its SMB mount. File contents are not
-transferred through HTTP or RFB. The target application can subsequently
-upload those contents as with any ordinary file drop.
+The helper aligns the real X pointer with hover coordinates because Qt file
+managers can consult the pointer when choosing a destination pane. It does
+not inject button events or grab pointer/keyboard input. Target applications
+read file contents through their SMB mounts; contents are not transferred
+through HTTP or RFB. Browsers can upload them, and file managers can copy them
+to the chosen directory through their normal copy workflow.
+
+The live endpoints are `/begin`, `/motion`, `/leave`, `/cancel`, `/finish`,
+and `/status`.
+Every request contains a drag ID. Cancelled IDs are rejected from a bounded
+cache, and late motion/finish messages cannot affect a newer drag. Motion
+acceptance is returned in the `X-VNC-Drop-Accepted` response header; completion
+uses `X-VNC-Drop-Complete`. The legacy
+`/drop` endpoint remains available for single-request regression tests.
 
 ## Limitations
 
 - Windows to Linux/X11 only; no Wayland destination support.
 - Existing files only; virtual files, browser images without files, and
   directories are rejected.
-- Remote drag negotiation begins after the Windows mouse release. Live remote
-  hover feedback and navigation between remote targets during hover are not
-  implemented.
+- Highlighting depends on the destination application. Chromium can accept a
+  navigation drop outside an upload zone even when that zone is not highlighted.
 - Windows accepts the local copy operation before the remote asynchronous
-  result is known. Remote failures appear in a viewer alert.
-- One request is active per viewer process. A request contains at most 128
+  result is known. Remote failures appear in a viewer alert. File managers
+  retain their normal confirmation and overwrite dialogs.
+- One live drag is active per helper/display. A request contains at most 128
   files and 64 KiB of path metadata.
 - The bridge config must correspond to the connected host and display.
 - The browser's sandbox must permit reading the mapped mount.
-- The supplied build uses FLTK patch `0002-win32-copy-only-file-drop.patch`.
-  It prevents Windows drag sources from receiving move effects.
-- Chromium was tested. Firefox and third-party application behavior have not
-  been validated.
+- The native Windows handler enforces copy-only effects. The earlier FLTK
+  copy-only patch remains in the build dependency history.
+- Chromium and Double Commander were tested. Firefox and third-party web
+  application behavior have not been validated.
 
 ## Configuration
 
@@ -114,6 +131,7 @@ Files installed on Linux:
 
 ```text
 ~/.local/share/vnc-drop-poc/bridge.py
+~/.local/share/vnc-drop-poc/live_bridge.py
 ~/.config/tigervnc/mapped-drop-gvlin.json
 ~/.config/systemd/user/vnc-drop-poc.service
 ```
@@ -148,12 +166,21 @@ actual Windows C++ mapping and WinHTTP transport against a running helper:
 
 ```text
 mapped-file-drop-smoke.exe CONFIG X Y WINDOWS_FILE...
+mapped-file-drop-smoke.exe --live-cancel CONFIG X Y WINDOWS_FILE...
+mapped-file-drop-smoke.exe --live-drop CONFIG X Y WINDOWS_FILE...
 ```
 
 `drop-test.html` records DOM drag/drop events, reads each received File, and
 reports its name, MIME type, length, and SHA-256. `test-browser.py` uses a
 dedicated Chromium CDP endpoint to validate the real XDND delivery; it does
 not call a browser file-input upload API or synthesize a DOM drop.
+
+`test-live-browser.py` verifies visible hover before release, leaving and
+re-entering the HTML target, cancelling, selection-owner cleanup, rejection
+of stale IDs, completed drops, and disconnected-client expiry. The Windows
+smoke test's live modes exercise the same worker and acceptance-header parser
+used by the OLE handler. Manual Windows tests also covered hovering, leaving,
+Escape cancellation, and normal release.
 
 Both supplied files passed the Linux protocol test and the Windows mapping/
 transport test:
@@ -163,10 +190,10 @@ transport test:
 | `hf_makeup-ct-hairdo-36-flip-recolor-1x1.jpg` | `image/jpeg` | 687202 | `0bdc418ed154c3d3a5464d562466be7f422ce2afb4e04d075204cd2240c516e4` |
 | `grkv_d933b3dc-0038.mp4` | `video/mp4` | 6298463 | `2ce818966e523876677a659ec8b7e8695922e7f30cf80e52039dbedba9539998` |
 
-Manual Windows file drops through the prototype viewer also produced DOM
-drop events and readable MP4 File objects with computed hashes. These manual
-tests covered additional videos. The later copy-only dependency patch was
-rebuilt after those manual tests.
+Double Commander accepted the generic XDND source and copied both samples to
+a temporary directory. Destination hashes matched the table, and both SMB
+originals remained present. File-manager completion is checked separately
+from `XdndFinished`, which only acknowledges the drag operation.
 
 The test page runs at `http://127.0.0.1:45992/drop-test.html` in a separate
 Chromium profile, with a loopback CDP endpoint on port 45993. These test
