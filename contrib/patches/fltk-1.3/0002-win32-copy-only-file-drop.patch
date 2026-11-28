@@ -1,0 +1,36 @@
+diff --git a/src/fl_dnd_win32.cxx b/src/fl_dnd_win32.cxx
+index 7058fdd..a965ab0 100644
+--- a/src/fl_dnd_win32.cxx
++++ b/src/fl_dnd_win32.cxx
+@@ -106,9 +106,9 @@ public:
+     fl_dnd_target_window = target;
+     px = pt.x; py = pt.y;
+     if (fillCurrentDragData(pDataObj)) {
+-      // FLTK has no mechanism yet for the different drop effects, so we allow move and copy
++      // The mapped-file bridge never moves or deletes source files.
+       if ( target && Fl::handle( FL_DND_ENTER, target ) )
+-        *pdwEffect = DROPEFFECT_MOVE|DROPEFFECT_COPY; //|DROPEFFECT_LINK;
++        *pdwEffect &= DROPEFFECT_COPY;
+       else
+         *pdwEffect = DROPEFFECT_NONE;
+     } else {
+@@ -138,7 +138,7 @@ public:
+     if (fillCurrentDragData(0)) {
+       // Fl_Group will change DND_DRAG into DND_ENTER and DND_LEAVE if needed
+       if ( Fl::handle( FL_DND_DRAG, fl_dnd_target_window ) )
+-        *pdwEffect = DROPEFFECT_MOVE|DROPEFFECT_COPY; //|DROPEFFECT_LINK;
++        *pdwEffect &= DROPEFFECT_COPY;
+       else
+         *pdwEffect = DROPEFFECT_NONE;
+     } else {
+@@ -159,7 +159,9 @@ public:
+     }
+     return S_OK;
+   }
+-  HRESULT STDMETHODCALLTYPE Drop( IDataObject *data, DWORD /*grfKeyState*/, POINTL pt, DWORD* /*pdwEffect*/) {
++  HRESULT STDMETHODCALLTYPE Drop( IDataObject *data, DWORD /*grfKeyState*/, POINTL pt, DWORD* pdwEffect) {
++    *pdwEffect &= DROPEFFECT_COPY;
++    if (!*pdwEffect) return S_OK;
+     if ( !fl_dnd_target_window )
+       return S_OK;
+     Fl_Window *target = fl_dnd_target_window;

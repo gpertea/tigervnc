@@ -39,6 +39,7 @@ extern core::BoolParameter alwaysCursor;
 extern core::EnumParameter cursorType;
 
 extern core::StringParameter passwordFile;
+extern core::StringParameter mappedFileDropConfig;
 
 extern core::BoolParameter autoSelect;
 extern core::BoolParameter fullColour;

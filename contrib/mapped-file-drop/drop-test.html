@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>VNC File Drop Test</title>
+<style>
+body { font: 16px system-ui; margin: 24px; color: #172125; background: #f4f6f7; }
+h1 { font-size: 24px; }
+#drop { border: 3px dashed #65777c; height: 360px; display: grid; place-items: center; background: white; }
+#drop.over { border-color: #098060; background: #e2f5ed; }
+pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+</style>
+<h1>VNC File Drop Test</h1>
+<div id="drop">Drop files here</div>
+<pre id="results">[]</pre>
+<script>
+window.dropResults = [];
+window.dragEvents = [];
+const zone = document.querySelector('#drop');
+for (const type of ['dragenter', 'dragover', 'dragleave', 'drop']) {
+  zone.addEventListener(type, async event => {
+    event.preventDefault();
+    window.dragEvents.push(type);
+    zone.classList.toggle('over', type === 'dragenter' || type === 'dragover');
+    if (type !== 'drop') return;
+    for (const file of event.dataTransfer.files) {
+      const buffer = await file.arrayBuffer();
+      const digest = await crypto.subtle.digest('SHA-256', buffer);
+      const sha256 = [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, '0')).join('');
+      window.dropResults.push({name: file.name, type: file.type, size: file.size, sha256});
+    }
+    document.querySelector('#results').textContent = JSON.stringify(window.dropResults, null, 2);
+  });
+}
+</script>
+</html>

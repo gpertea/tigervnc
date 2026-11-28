@@ -52,6 +52,9 @@
 
 static core::LogWriter vlog("Parameters");
 
+core::StringParameter mappedFileDropConfig("MappedFileDropConfig",
+  "Windows mapped-file drop bridge configuration (experimental, opt-in)", "");
+
 core::IntParameter
   pointerEventInterval("PointerEventInterval",
                        "Time in milliseconds to rate-limit successive "

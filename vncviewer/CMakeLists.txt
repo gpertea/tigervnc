@@ -21,6 +21,7 @@ add_executable(vncviewer
   OptionsDialog.cxx
   PlatformPixelBuffer.cxx
   Viewport.cxx
+  MappedFileDrop.cxx
   parameters.cxx
   touch.cxx
   MonitorIndicesParameter.cxx
@@ -59,7 +60,14 @@ target_link_libraries(vncviewer core rfb network rdr)
 target_link_libraries(vncviewer ${FLTK_LIBRARIES} ${Intl_LIBRARIES})
 
 if(WIN32)
-  target_link_libraries(vncviewer msimg32)
+  target_link_libraries(vncviewer msimg32 winhttp)
+  add_executable(mapped-file-drop-smoke EXCLUDE_FROM_ALL
+    ../contrib/mapped-file-drop/windows-smoke.cxx)
+  target_include_directories(mapped-file-drop-smoke PRIVATE
+    ${CMAKE_SOURCE_DIR}/common ${CMAKE_CURRENT_SOURCE_DIR}
+    ${FLTK_INCLUDE_DIR})
+  target_link_libraries(mapped-file-drop-smoke core ${FLTK_LIBRARIES}
+    ${Intl_LIBRARIES} winhttp)
 elseif(APPLE)
   target_link_libraries(vncviewer "-framework Cocoa")
   target_link_libraries(vncviewer "-framework Carbon")

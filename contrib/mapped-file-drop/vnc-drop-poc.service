@@ -1,0 +1,8 @@
+[Unit]
+Description=TigerVNC mapped file drop proof of concept
+
+[Service]
+Environment=DISPLAY=:1
+Environment=XAUTHORITY=%h/.Xauthority
+ExecStart=/usr/bin/python3 %h/.local/share/vnc-drop-poc/bridge.py --config %h/.config/tigervnc/mapped-drop-gvlin.json
+Restart=on-failure

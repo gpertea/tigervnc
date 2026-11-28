@@ -49,6 +49,7 @@
 #include "fltk/layout.h"
 #include "fltk/util.h"
 #include "Viewport.h"
+#include "MappedFileDrop.h"
 #include "CConn.h"
 #include "OptionsDialog.h"
 #include "DesktopWindow.h"
@@ -430,7 +431,26 @@ int Viewport::handle(int event)
   int buttonMask, wheelMask;
 
   switch (event) {
+  case FL_DND_ENTER:
+  case FL_DND_DRAG:
+    return mappedFileDropEnabled() ? 1 : 0;
+  case FL_DND_LEAVE:
+    pendingFileDrop = false;
+    return mappedFileDropEnabled() ? 1 : 0;
+  case FL_DND_RELEASE:
+    if (!mappedFileDropEnabled()) return 0;
+    fileDropX = Fl::event_x() - x();
+    fileDropY = Fl::event_y() - y();
+    pendingFileDrop = true;
+    return 1;
   case FL_PASTE:
+    if (pendingFileDrop) {
+      pendingFileDrop = false;
+      if (mappedFileDropEnabled())
+        submitMappedFileDrop(Fl::event_text(), Fl::event_length(),
+                             fileDropX, fileDropY);
+      return 1;
+    }
     if (!core::isValidUTF8(Fl::event_text(), Fl::event_length())) {
       vlog.error("Invalid UTF-8 sequence in system clipboard");
       // Reset the state as if we don't have any clipboard data at all
