@@ -341,8 +341,6 @@ void DesktopWindow::updateCaption()
 
 #pragma GCC diagnostic pop
 
-  if (static_cast<const char*>(mappedFileDropConfig)[0])
-    windowName += " [mapped drop PoC]";
   copy_label(windowName.c_str());
 }
 

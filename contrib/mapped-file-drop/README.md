@@ -63,6 +63,22 @@ uses `X-VNC-Drop-Complete`. The legacy
 - Chromium and Double Commander were tested. Firefox and third-party web
   application behavior have not been validated.
 
+## Deployment and automounts
+
+Production deployment is maintained in
+[`gpertea/lin-config/vnc-helpers`](https://github.com/gpertea/lin-config/tree/devel/vnc-helpers)
+and [`gpertea/win-config/vnc-viewer`](https://github.com/gpertea/win-config/tree/main/vnc-viewer).
+The normal `gscripts/vnc-win-lan` launcher loads the Windows integration hook.
+Normal viewer titles are retained so existing-window reuse continues to work.
+
+Mount validation runs in a separate process with a 45-second deadline. Only
+the relevant root is resolved; unrelated drives are not awakened. Until it is
+ready, the drag remains unaccepted and can be cancelled. The preparation
+process holds directory file descriptors for the active drag and drop, then
+releases them so normal automount idle expiry can resume. Cold mounts can
+delay the first highlight; pause over the destination until the copy cursor
+appears. SMB file reads by the destination still depend on share availability.
+
 ## Configuration
 
 The client config is UTF-8. Mapping lines contain three tab-separated fields.

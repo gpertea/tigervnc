@@ -5,6 +5,10 @@ from collections import OrderedDict
 import json
 import select
 import time
+import os
+from pathlib import Path
+import subprocess
+import sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 from Xlib import X, Xatom, display, error
@@ -225,6 +229,50 @@ class BridgeServer(HTTPServer):
         self.display_name = display_name
         self.drag = self.drag_id = None
         self.retired = OrderedDict()
+        self.preparation = None
+        self.prepare_error = None
+        self.prepared_at = self.last_update = 0
+        self.preparing_processes = []
+
+    def begin(self, drag_id, paths, roots):
+        self.preparing_processes = [p for p in self.preparing_processes if p.poll() is None]
+        if len(self.preparing_processes) >= 2:
+            raise ValueError('Mount preparation is busy; retry when the mount responds')
+        process = subprocess.Popen([sys.executable, str(Path(__file__).with_name('prepare_files.py'))],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        process.stdin.write((json.dumps({'paths': paths, 'roots': roots}) + '\n').encode())
+        process.stdin.flush()
+        os.set_blocking(process.stdout.fileno(), False)
+        self.preparation = process
+        self.preparing_processes.append(process)
+        self.prepare_buffer = b''
+        self.prepare_error = None
+        self.drag_id = drag_id
+        self.prepared_at = self.last_update = time.monotonic()
+
+    def prepare(self):
+        if not self.preparation or self.drag or self.prepare_error:
+            return
+        try:
+            process = self.preparation
+            chunk = os.read(process.stdout.fileno(), 65536)
+            self.prepare_buffer += chunk
+            if len(self.prepare_buffer) > 1048576:
+                raise ValueError('Oversized mount preparation response')
+            if b'\n' in self.prepare_buffer:
+                value = json.loads(self.prepare_buffer.split(b'\n', 1)[0])
+                if 'error' in value:
+                    raise ValueError(value['error'])
+                self.drag = Drag([Path(path) for path in value['paths']], self.display_name)
+            elif process.poll() is not None:
+                raise ValueError('Mount preparation exited without a result')
+            elif time.monotonic() - self.prepared_at > 45:
+                raise ValueError('Mount preparation timed out after 45 seconds')
+        except BlockingIOError:
+            if time.monotonic() - self.prepared_at > 45:
+                self.prepare_error = 'Mount preparation timed out after 45 seconds'
+        except (ValueError, OSError, error.XError) as exc:
+            self.prepare_error = str(exc)
 
     def retire(self, drag_id):
         self.retired[drag_id] = None
@@ -234,11 +282,23 @@ class BridgeServer(HTTPServer):
     def cancel(self):
         drag, drag_id = self.drag, self.drag_id
         self.drag = self.drag_id = None
-        if drag:
+        if self.preparation:
+            self.preparation.stdin.close()
+            self.preparation.stdout.close()
+            if self.preparation.poll() is None:
+                self.preparation.terminate()
+            self.preparation = None
+        self.prepare_error = None
+        if drag_id:
             self.retire(drag_id)
+        if drag:
             drag.close()
 
     def service_actions(self):
+        self.preparing_processes = [p for p in self.preparing_processes if p.poll() is None]
+        self.prepare()
+        if self.drag_id and self.drag is None and time.monotonic() - self.last_update > 5:
+            self.cancel()
         if self.drag:
             try:
                 self.drag.pump()
@@ -254,6 +314,18 @@ def serve(config, display_name, port):
         raise ValueError('Use a random token of at least 32 characters')
 
     class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path != '/health' or not hmac.compare_digest(
+                    self.headers.get('X-VNC-Drop-Token', ''), token):
+                self.send_error(403)
+                return
+            response = json.dumps({'display': display_name, 'port': self.server.server_port,
+                                   'pid': os.getpid()}).encode()
+            self.send_response(200)
+            self.send_header('Content-Length', str(len(response)))
+            self.end_headers()
+            self.wfile.write(response)
+
         def do_POST(self):
             if not hmac.compare_digest(self.headers.get('X-VNC-Drop-Token', ''), token):
                 self.send_error(403)
@@ -266,7 +338,7 @@ def serve(config, display_name, port):
                 self.connection.settimeout(2)
                 lines = self.rfile.read(length).decode('utf-8').splitlines()
                 if self.path == '/drop':
-                    if self.server.drag:
+                    if self.server.drag_id:
                         raise ValueError('Another drag is active')
                     x, y = (int(v) for v in lines[0].split('\t'))
                     drag = Drag(checked_files(lines[1:], config['allowed_roots']), display_name)
@@ -279,11 +351,11 @@ def serve(config, display_name, port):
                     if not 16 <= len(drag_id) <= 80 or not all(c in '0123456789abcdef-' for c in drag_id):
                         raise ValueError('Invalid drag ID')
                     if self.path == '/begin':
-                        if self.server.drag or drag_id in self.server.retired:
+                        if self.server.drag_id or drag_id in self.server.retired:
                             raise ValueError('Another drag is active or ID was retired')
-                        paths = checked_files(lines[1:], config['allowed_roots'])
-                        self.server.drag = Drag(paths, display_name)
-                        self.server.drag_id = drag_id
+                        if not lines[1:] or len(lines[1:]) > 128:
+                            raise ValueError('Expected 1 to 128 files')
+                        self.server.begin(drag_id, lines[1:], config['allowed_roots'])
                         result = {'accepted': False}
                     elif self.path == '/cancel':
                         if self.server.drag_id == drag_id:
@@ -292,8 +364,19 @@ def serve(config, display_name, port):
                             self.server.retire(drag_id)
                         result = {'cancelled': True}
                     else:
-                        if self.server.drag_id != drag_id or not self.server.drag:
+                        if self.server.drag_id != drag_id:
                             raise ValueError('Unknown or expired drag')
+                        self.server.last_update = time.monotonic()
+                        self.server.prepare()
+                        if self.server.prepare_error:
+                            message = self.server.prepare_error
+                            self.server.cancel()
+                            raise ValueError(message)
+                        if not self.server.drag:
+                            if self.path != '/motion':
+                                raise ValueError('Mount preparation is still pending')
+                            self.reply({'accepted': False, 'target': None, 'preparing': True})
+                            return
                         drag = self.server.drag
                         if not drag.dropped:
                             drag.touched = time.monotonic()
@@ -325,16 +408,31 @@ def serve(config, display_name, port):
                                     raise
                         else:
                             raise ValueError('Unknown drag operation')
-                response = json.dumps(result).encode()
-                self.send_response(200)
+                self.reply(result)
                 if self.path in ('/drop', '/finish', '/cancel'):
                     print(json.dumps({'event': self.path[1:], **result}), flush=True)
+                return
             except (ValueError, IndexError, UnicodeError, OSError, error.XError) as exc:
                 response = str(exc).encode()
                 self.send_response(400)
                 print(json.dumps({'event': 'error', 'error': str(exc)}), flush=True)
             self.send_header('Content-Type', 'text/plain; charset=utf-8')
             if self.path == '/motion' and 'accepted' in result:
+                self.send_header('X-VNC-Drop-Accepted', '1' if result['accepted'] else '0')
+            if 'complete' in result:
+                self.send_header('X-VNC-Drop-Complete', '1' if result['complete'] else '0')
+            self.send_header('Content-Length', str(len(response)))
+            self.end_headers()
+            try:
+                self.wfile.write(response)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+
+        def reply(self, result):
+            response = json.dumps(result).encode()
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/plain; charset=utf-8')
+            if 'accepted' in result:
                 self.send_header('X-VNC-Drop-Accepted', '1' if result['accepted'] else '0')
             if 'complete' in result:
                 self.send_header('X-VNC-Drop-Complete', '1' if result['complete'] else '0')
@@ -352,4 +450,12 @@ def serve(config, display_name, port):
     server = BridgeServer(('127.0.0.1', port), Handler, display_name)
     print(json.dumps({'event': 'ready', 'display': display_name,
                       'port': server.server_port}), flush=True)
+    if config.get('state_file'):
+        state = Path(config['state_file'])
+        state.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        temporary = state.with_suffix('.tmp')
+        temporary.write_text(json.dumps({'port': server.server_port, 'pid': os.getpid(),
+                                         'display': display_name}))
+        temporary.chmod(0o600)
+        temporary.replace(state)
     server.serve_forever(poll_interval=.02)
