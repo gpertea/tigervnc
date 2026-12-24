@@ -103,6 +103,9 @@ public:
   unsigned int setScreenLayout(int fb_width, int fb_height,
                                const rfb::ScreenSet& layout) override;
   void frameTick(uint64_t msc) override;
+  bool supportsDIB() const override { return true; }
+  void announceDIB() override;
+  void handleDIB(const uint8_t* dib, size_t size) override;
   void handleClipboardRequest() override;
   void handleClipboardAnnounce(bool available) override;
   void handleClipboardData(const char* data) override;

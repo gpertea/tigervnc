@@ -639,6 +639,11 @@ void DesktopWindow::setLEDState(unsigned int state)
 }
 
 
+void DesktopWindow::handleDIBRequest()
+{
+  viewport->handleDIBRequest();
+}
+
 void DesktopWindow::handleClipboardRequest()
 {
   viewport->handleClipboardRequest();

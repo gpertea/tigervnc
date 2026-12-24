@@ -665,7 +665,12 @@ void CConnection::handleClipboardCaps(uint32_t flags,
 
 void CConnection::handleClipboardRequest(uint32_t flags)
 {
-  if (!(flags & rfb::clipboardUTF8)) {
+  if (localDIB && hasLocalClipboard && canSendDIB() &&
+      (flags & clipboardDIB)) {
+    handleDIBRequest();
+    return;
+  }
+  if (localDIB || !(flags & rfb::clipboardUTF8)) {
     vlog.debug("Ignoring clipboard request for unsupported formats 0x%x", flags);
     return;
   }
@@ -679,7 +684,8 @@ void CConnection::handleClipboardRequest(uint32_t flags)
 void CConnection::handleClipboardPeek()
 {
   if (server.clipboardFlags() & rfb::clipboardNotify)
-    writer()->writeClipboardNotify(hasLocalClipboard ? rfb::clipboardUTF8 : 0);
+    writer()->writeClipboardNotify(hasLocalClipboard ?
+                                   (localDIB ? clipboardDIB : clipboardUTF8) : 0);
 }
 
 void CConnection::handleClipboardNotify(uint32_t flags)
@@ -747,8 +753,29 @@ void CConnection::requestClipboard()
     writer()->writeClipboardRequest(rfb::clipboardUTF8);
 }
 
+bool CConnection::canSendDIB() const
+{
+  const unsigned needed = clipboardDIB | clipboardNotify |
+                          clipboardRequest | clipboardProvide;
+  return (server.clipboardFlags() & needed) == needed;
+}
+
+void CConnection::announceDIB()
+{
+  hasLocalClipboard = localDIB = true;
+  unsolicitedClipboardAttempt = false;
+  writer()->writeClipboardNotify(clipboardDIB);
+}
+
+void CConnection::sendDIB(const uint8_t* data, size_t size)
+{
+  if (hasLocalClipboard && localDIB && canSendDIB() && size <= maxDIBBytes)
+    writer()->writeClipboardProvide(clipboardDIB, &size, &data);
+}
+
 void CConnection::announceClipboard(bool available)
 {
+  localDIB = false;
   hasLocalClipboard = available;
   unsolicitedClipboardAttempt = false;
 

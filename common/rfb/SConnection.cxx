@@ -394,8 +394,11 @@ void SConnection::setEncodings(int nEncodings, const int32_t* encodings)
     writer()->writeExtendedMouseButtonsSupport();
 
   if (client.supportsEncoding(pseudoEncodingExtendedClipboard)) {
-    uint32_t sizes[] = { 0 };
-    writer()->writeClipboardCaps(rfb::clipboardUTF8 |
+    uint32_t sizes[] = { 0, 0 };
+    unsigned formats = rfb::clipboardUTF8;
+    if (supportsDIB() && accessCheck(AccessCutText))
+      formats |= clipboardDIB;
+    writer()->writeClipboardCaps(formats |
                                  rfb::clipboardRequest |
                                  rfb::clipboardPeek |
                                  rfb::clipboardNotify |
@@ -408,6 +411,7 @@ void SConnection::clientCutText(const char* str)
 {
   hasLocalClipboard = false;
 
+  requestedDIB = remoteDIB = false;
   clientClipboard = str;
   hasRemoteClipboard = true;
 
@@ -484,7 +488,12 @@ void SConnection::handleClipboardNotify(uint32_t flags)
 {
   hasRemoteClipboard = false;
 
-  if (flags & rfb::clipboardUTF8) {
+  requestedDIB = false;
+  remoteDIB = (flags & clipboardDIB) && supportsDIB() &&
+              client.supportsEncoding(pseudoEncodingExtendedClipboard) &&
+              (client.clipboardFlags() & clipboardRequest) &&
+              accessCheck(AccessCutText);
+  if (remoteDIB || (flags & rfb::clipboardUTF8)) {
     hasLocalClipboard = false;
     if (!accessCheck(AccessCutText))
       return;
@@ -501,6 +510,13 @@ void SConnection::handleClipboardProvide(uint32_t flags,
                                          const size_t* lengths,
                                          const uint8_t* const* data)
 {
+  if (remoteDIB) {
+    if (wantsDIB() && (flags & clipboardFormatMask) == clipboardDIB) {
+      requestedDIB = false;
+      handleDIB(data[0], lengths[0]);
+    }
+    return;
+  }
   if (!(flags & rfb::clipboardUTF8)) {
     vlog.debug("Ignoring clipboard provide with unsupported formats 0x%x", flags);
     return;
@@ -649,10 +665,23 @@ void SConnection::handleClipboardData(const char* /*data*/)
 {
 }
 
+bool SConnection::wantsDIB() const
+{
+  return requestedDIB && remoteDIB && supportsDIB() && accessCheck(AccessCutText);
+}
+
 void SConnection::requestClipboard()
 {
   if (!accessCheck(AccessCutText))
     return;
+
+  if (remoteDIB) {
+    if (!requestedDIB && supportsDIB()) {
+      requestedDIB = true;
+      writer()->writeClipboardRequest(clipboardDIB);
+    }
+    return;
+  }
 
   if (hasRemoteClipboard) {
     handleClipboardData(clientClipboard.c_str());

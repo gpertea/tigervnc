@@ -759,6 +759,16 @@ void VNCSConnectionST::enableContinuousUpdates(bool enable,
   }
 }
 
+bool VNCSConnectionST::supportsDIB() const
+{
+  return server->supportsDIB();
+}
+
+void VNCSConnectionST::handleDIB(const uint8_t* data, size_t size)
+{
+  server->handleDIB(this, data, size);
+}
+
 void VNCSConnectionST::handleClipboardRequest()
 {
   server->handleClipboardRequest(this);
@@ -766,7 +776,7 @@ void VNCSConnectionST::handleClipboardRequest()
 
 void VNCSConnectionST::handleClipboardAnnounce(bool available)
 {
-  server->handleClipboardAnnounce(this, available);
+  server->handleClipboardAnnounce(this, available, hasDIB());
 }
 
 void VNCSConnectionST::handleClipboardData(const char* data)

@@ -17,6 +17,7 @@ AM_CPPFLAGS = \
 AM_CXXFLAGS = -std=gnu++11
 
 noinst_LTLIBRARIES = libvnccommon.la
+libvnccommon_la_LIBADD = -lpng
 
 HDRS = vncExtInit.h vncHooks.h \
 	vncBlockHandler.h vncPresent.h vncSelection.h \

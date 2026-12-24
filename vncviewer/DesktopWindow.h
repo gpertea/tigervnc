@@ -67,6 +67,7 @@ public:
   void setLEDState(unsigned int state);
 
   // Clipboard events
+  void handleDIBRequest();
   void handleClipboardRequest();
   void handleClipboardAnnounce(bool available);
   void handleClipboardData(const char* data);

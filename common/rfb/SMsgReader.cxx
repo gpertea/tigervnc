@@ -23,7 +23,10 @@
 
 #include <stdio.h>
 
+#include <algorithm>
 #include <vector>
+#include <zlib.h>
+#include <rfb/ClipboardDIB.h>
 
 #include <core/Configuration.h>
 #include <core/LogWriter.h>
@@ -320,8 +323,9 @@ bool SMsgReader::readClientCutText()
   uint32_t len = is->readU32();
 
   if (len & 0x80000000) {
-    int32_t slen = len;
-    slen = -slen;
+    if (len == 0x80000000u)
+      throw protocol_error("Invalid extended clipboard length");
+    int32_t slen = 0u - len;
     if (readExtendedClipboard(slen)) {
       is->clearRestorePoint();
       return true;
@@ -352,24 +356,79 @@ bool SMsgReader::readClientCutText()
   return true;
 }
 
+// A requested image is a single-format Provide. Check the header before
+// allocating pixels and stop inflation at the declared size, including
+// when the peer sends trailing compressed data.
+static bool inflateDIB(const uint8_t* src, size_t size, std::vector<uint8_t>& dib)
+{
+  uint8_t header[4 + 124];
+  z_stream zs = {};
+  if (inflateInit(&zs) != Z_OK)
+    return false;
+  struct Cleanup {
+    z_stream* stream;
+    ~Cleanup() { inflateEnd(stream); }
+  } cleanup = { &zs };
+
+  zs.next_in = const_cast<Bytef*>(src);
+  zs.avail_in = size;
+  zs.next_out = header;
+  zs.avail_out = sizeof(header);
+  if (inflate(&zs, Z_NO_FLUSH) != Z_OK || zs.avail_out)
+    return false;
+
+  uint32_t length = (uint32_t(header[0]) << 24) | (header[1] << 16) |
+                    (header[2] << 8) | header[3];
+  if (!validClipboardDIB(header + 4, length))
+    return false;
+
+  dib.resize(length + 1);
+  std::copy(header + 4, header + sizeof(header), dib.begin());
+  zs.next_out = dib.data() + 124;
+  zs.avail_out = length + 1 - 124;
+  int rc = inflate(&zs, Z_SYNC_FLUSH);
+  if ((rc != Z_OK && rc != Z_STREAM_END) || zs.avail_in || zs.avail_out != 1)
+    return false;
+  // TigerVNC uses Z_SYNC_FLUSH instead of ending the zlib stream.
+  if (rc == Z_OK && (size < 4 || src[size - 4] || src[size - 3] ||
+                    src[size - 2] != 0xff || src[size - 1] != 0xff))
+    return false;
+  dib.resize(length);
+  return true;
+}
+
 bool SMsgReader::readExtendedClipboard(int32_t len)
 {
   uint32_t flags;
   uint32_t action;
 
+  if (len < 4 || (len > maxCutText && (unsigned)len > maxDIBWire))
+    throw protocol_error("Invalid extended clipboard length");
   if (!is->hasData(len))
     return false;
 
-  if (len < 4)
-    throw protocol_error("Invalid extended clipboard message");
-  if (len > maxCutText) {
-    vlog.error("Extended clipboard message too long (%d bytes) - ignoring", len);
-    is->skip(len);
-    return true;
-  }
-
   flags = is->readU32();
   action = flags & clipboardActionMask;
+  if (action == clipboardProvide && (flags & clipboardDIB)) {
+    std::vector<uint8_t> dib;
+    if (handler->wantsDIB()) {
+      if ((flags & clipboardFormatMask) != clipboardDIB ||
+          (unsigned)len > maxDIBWire ||
+          !inflateDIB(is->getptr(0), len - 4, dib))
+        dib.clear();
+      const uint8_t* bytes = dib.data();
+      size_t size = dib.size();
+      handler->handleClipboardProvide(clipboardProvide | clipboardDIB,
+                                      &size, &bytes);
+    }
+    is->skip(len - 4);
+    return true;
+  }
+  if (len > maxCutText) {
+    vlog.error("Extended clipboard message too long (%d bytes) - ignoring", len);
+    is->skip(len - 4);
+    return true;
+  }
 
   if (action & clipboardCaps) {
     int i;

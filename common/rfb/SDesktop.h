@@ -114,6 +114,9 @@ namespace rfb {
     // called after the server has first announced a clipboard change
     // via VNCServer::announceClipboard().
     virtual void handleClipboardRequest() {}
+    virtual bool supportsDIB() const { return false; }
+    virtual void announceDIB() {}
+    virtual void handleDIB(const uint8_t*, size_t) {}
 
     // handleClipboardAnnounce() is called to indicate a change in the
     // clipboard on a client. Call VNCServer::requestClipboard() to

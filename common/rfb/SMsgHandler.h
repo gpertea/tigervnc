@@ -58,6 +58,7 @@ namespace rfb {
 
     virtual void clientCutText(const char* str) = 0;
 
+    virtual bool wantsDIB() const { return false; }
     virtual void handleClipboardCaps(uint32_t flags,
                                      const uint32_t* lengths) = 0;
     virtual void handleClipboardRequest(uint32_t flags) = 0;

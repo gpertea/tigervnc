@@ -79,6 +79,7 @@ protected:
 
   void setLEDState(unsigned int state) override;
 
+  void handleDIBRequest() override;
   void handleClipboardRequest() override;
   void handleClipboardAnnounce(bool available) override;
   void handleClipboardData(const char* data) override;

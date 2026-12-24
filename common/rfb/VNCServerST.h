@@ -124,7 +124,10 @@ namespace rfb {
                       const core::Point& pos, uint16_t buttonMask);
 
     void handleClipboardRequest(VNCSConnectionST* client);
-    void handleClipboardAnnounce(VNCSConnectionST* client, bool available);
+    bool supportsDIB() const;
+    void handleDIB(VNCSConnectionST* client, const uint8_t* data, size_t size);
+    void handleClipboardAnnounce(VNCSConnectionST* client, bool available,
+                                 bool image = false);
     void handleClipboardData(VNCSConnectionST* client, const char* data);
 
     unsigned int setDesktopSize(VNCSConnectionST* requester,

@@ -326,6 +326,11 @@ void CMsgWriter::writeClipboardProvide(uint32_t flags,
 
   zos.flush();
 
+  if ((flags & clipboardDIB) && mos.length() > maxDIBWire - 4) {
+    writeClipboardNotify(0);
+    return;
+  }
+
   startMsg(msgTypeClientCutText);
   os->pad(3);
   os->writeS32(-(4 + mos.length()));

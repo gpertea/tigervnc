@@ -29,6 +29,11 @@ namespace rfb {
 
   const unsigned int clipboardFormatMask = 0x0000ffff;
 
+  // Leave room for framing and the stream restore point below 32 MiB.
+  const unsigned int maxDIBWire = 32 * 1024 * 1024 - 64;
+  const unsigned int maxDIBBytes = 32 * 1024 * 1024;
+  const unsigned int maxDIBDimension = 16384;
+
   // Actions
   const unsigned int clipboardCaps = 1 << 24;
   const unsigned int clipboardRequest = 1 << 25;

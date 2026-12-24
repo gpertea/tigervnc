@@ -24,6 +24,8 @@ extern "C" {
 
 void vncSelectionInit(void);
 
+void vncAnnounceImage(void);
+void vncHandlePNG(const unsigned char* data, size_t size);
 void vncHandleClipboardRequest(void);
 void vncHandleClipboardAnnounce(int available);
 void vncHandleClipboardData(const char* data);

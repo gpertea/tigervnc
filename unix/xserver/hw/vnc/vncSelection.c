@@ -51,6 +51,102 @@ static Bool probing;
 static Atom activeSelection = None;
 
 static char* cachedData = NULL;
+static Bool imageAvailable;
+static size_t pngSize;
+static Atom xaPNG, xaINCR;
+static Bool vncWeAreOwner(Atom selection);
+static void deliverCachedData(void);
+
+#define PNG_CHUNK (64 * 1024)
+struct PngTransfer {
+  ClientPtr client;
+  Window requestor;
+  Atom property;
+  size_t offset;
+  Bool ready, cancelled;
+  CARD32 lastActivity;
+};
+
+static struct PngTransfer transfers[32];
+
+static int setPNG(ClientPtr client, WindowPtr win, Atom property)
+{
+  struct PngTransfer *slot = NULL;
+  CARD32 length = pngSize;
+  int rc;
+  unsigned i;
+
+  if (pngSize <= PNG_CHUNK)
+    return dixChangeWindowProperty(serverClient, win, property, xaPNG, 8,
+                                   PropModeReplace, pngSize, cachedData, TRUE);
+
+  for (i = 0; i < ARRAY_SIZE(transfers); i++) {
+    if (transfers[i].client &&
+        GetTimeInMillis() - transfers[i].lastActivity > 30000)
+      transfers[i].client = NULL;
+    if (!transfers[i].client)
+      slot = &transfers[i];
+    else if (transfers[i].requestor == win->drawable.id &&
+             transfers[i].property == property)
+      return BadMatch;
+  }
+  if (!slot)
+    return BadAlloc;
+  rc = dixChangeWindowProperty(serverClient, win, property, xaINCR, 32,
+                               PropModeReplace, 1, &length, TRUE);
+  if (rc == Success)
+    *slot = (struct PngTransfer){client, win->drawable.id, property, 0,
+                                 FALSE, FALSE, GetTimeInMillis()};
+  return rc;
+}
+
+// GetProperty with delete may still be unlinking the old property in
+// the callback. Wait until dispatch completes before writing a chunk.
+static Bool sendChunks(ClientPtr unused, void* closure)
+{
+  unsigned i;
+  for (i = 0; i < ARRAY_SIZE(transfers); i++) {
+    struct PngTransfer* t = &transfers[i];
+    WindowPtr win;
+    size_t n;
+    if (!t->client || !t->ready)
+      continue;
+    t->ready = FALSE;
+    t->lastActivity = GetTimeInMillis();
+    // Finish an interrupted transfer on the next acknowledgement.
+    // Never splice bytes from a newer selection into an older one.
+    n = 0;
+    if (!t->cancelled && vncWeAreOwner(xaCLIPBOARD))
+      n = min(pngSize - t->offset, PNG_CHUNK);
+    if (dixLookupWindow(&win, t->requestor, t->client,
+                        DixSetAttrAccess) != Success ||
+        dixChangeWindowProperty(serverClient, win, t->property, xaPNG, 8,
+                                PropModeReplace, n,
+                                n ? cachedData + t->offset : NULL,
+                                TRUE) != Success || n == 0)
+      t->client = NULL;
+    else
+      t->offset += n;
+  }
+  return TRUE;
+}
+
+static void propertyChange(CallbackListPtr* list, void* closure, void* args)
+{
+  PropertyStateRec* event = args;
+  unsigned i;
+  if (event->state != PropertyDelete)
+    return;
+  for (i = 0; i < ARRAY_SIZE(transfers); i++) {
+    struct PngTransfer* t = &transfers[i];
+    if (t->client && !t->ready && t->requestor == event->win->drawable.id &&
+        t->property == event->prop->propertyName) {
+      t->ready = QueueWorkProc(sendChunks, NULL, NULL);
+      if (!t->ready)
+        t->client = NULL;
+    }
+  }
+}
 
 struct VncDataTarget {
   ClientPtr client;
@@ -83,6 +179,10 @@ static int (*origProcSendEvent)(ClientPtr);
 
 void vncSelectionInit(void)
 {
+  xaPNG = MakeAtom("image/png", 9, TRUE);
+  xaINCR = MakeAtom("INCR", 4, TRUE);
+  if (!AddCallback(&PropertyStateCallback, propertyChange, NULL))
+    FatalError("Add VNC PropertyStateCallback failed");
   xaPRIMARY = MakeAtom("PRIMARY", 7, TRUE);
   xaCLIPBOARD = MakeAtom("CLIPBOARD", 9, TRUE);
 
@@ -120,6 +220,15 @@ void vncHandleClipboardRequest(void)
 
 void vncHandleClipboardAnnounce(int available)
 {
+  unsigned i;
+
+  if (available && imageAvailable)
+    vncHandleClipboardAnnounce(FALSE);
+  imageAvailable = FALSE;
+  pngSize = 0;
+  for (i = 0; i < ARRAY_SIZE(transfers); i++)
+    transfers[i].cancelled = TRUE;
+
   /* The data has changed in some way, so whatever is in our cache is
    * now stale */
   free(cachedData);
@@ -151,7 +260,7 @@ void vncHandleClipboardAnnounce(int available)
 
     /* Abort any pending transfer */
     while (vncDataTargetHead != NULL) {
-      xEvent event;
+      xEvent event = {0};
 
       event.u.u.type = SelectionNotify;
       event.u.selectionNotify.time = vncDataTargetHead->time;
@@ -168,18 +277,49 @@ void vncHandleClipboardAnnounce(int available)
   }
 }
 
+void vncAnnounceImage(void)
+{
+  vncHandleClipboardAnnounce(FALSE);
+  if (vncOwnSelection(xaCLIPBOARD) == Success)
+    imageAvailable = TRUE;
+}
+
+void vncHandlePNG(const unsigned char* data, size_t size)
+{
+  if (!imageAvailable || !vncWeAreOwner(xaCLIPBOARD) || cachedData)
+    return;
+  if (!size || !(cachedData = malloc(size))) {
+    vncHandleClipboardAnnounce(FALSE);
+    return;
+  }
+  memcpy(cachedData, data, size);
+  pngSize = size;
+  deliverCachedData();
+}
+
 void vncHandleClipboardData(const char* data)
 {
-  struct VncDataTarget* next;
+  if (imageAvailable)
+    return;
 
   LOG_DEBUG("Got remote clipboard data, sending to X11 clients");
 
   free(cachedData);
   cachedData = strdup(data);
+  if (!cachedData) {
+    vncHandleClipboardAnnounce(FALSE);
+    return;
+  }
+  deliverCachedData();
+}
+
+static void deliverCachedData(void)
+{
+  struct VncDataTarget* next;
 
   while (vncDataTargetHead != NULL) {
     int rc;
-    xEvent event;
+    xEvent event = {0};
 
     rc = vncConvertSelection(vncDataTargetHead->client,
                              vncDataTargetHead->selection,
@@ -315,7 +455,7 @@ static void vncMaybeRequestCache(void)
    * lose it and cache it. */
 
   /* Already cached? */
-  if (cachedData != NULL)
+  if (cachedData != NULL || imageAvailable)
     return;
 
   if (!vncWeAreOwner(xaCLIPBOARD)) {
@@ -372,10 +512,12 @@ static int vncConvertSelection(ClientPtr client, Atom selection,
   if (target == xaTARGETS) {
     Atom targets[] = { xaTARGETS, xaTIMESTAMP,
                        xaSTRING, xaTEXT, xaUTF8_STRING };
+    if (imageAvailable)
+      targets[2] = xaPNG;
 
     rc = dixChangeWindowProperty(serverClient, pWin, realProperty,
                                  XA_ATOM, 32, PropModeReplace,
-                                 sizeof(targets)/sizeof(targets[0]),
+                                 imageAvailable ? 3 : ARRAY_SIZE(targets),
                                  targets, TRUE);
     if (rc != Success)
       return rc;
@@ -390,9 +532,16 @@ static int vncConvertSelection(ClientPtr client, Atom selection,
     if (data == NULL) {
       struct VncDataTarget* vdt;
 
-      if ((target != xaSTRING) && (target != xaTEXT) &&
-          (target != xaUTF8_STRING))
+      if (imageAvailable ? target != xaPNG :
+          (target != xaSTRING && target != xaTEXT && target != xaUTF8_STRING))
         return BadMatch;
+
+      if (imageAvailable) {
+        unsigned count = 0;
+        for (vdt = vncDataTargetHead; vdt; vdt = vdt->next)
+          if (++count >= ARRAY_SIZE(transfers))
+            return BadAlloc;
+      }
 
       vdt = calloc(1, sizeof(struct VncDataTarget));
       if (vdt == NULL)
@@ -414,7 +563,13 @@ static int vncConvertSelection(ClientPtr client, Atom selection,
 
       return Success;
     } else {
-      if ((target == xaSTRING) || (target == xaTEXT)) {
+      if (imageAvailable) {
+        if (target != xaPNG || selection != xaCLIPBOARD)
+          return BadMatch;
+        rc = setPNG(client, pWin, realProperty);
+        if (rc != Success)
+          return rc;
+      } else if ((target == xaSTRING) || (target == xaTEXT)) {
         char* latin1;
 
         latin1 = vncUTF8ToLatin1(data, (size_t)-1);
@@ -446,7 +601,7 @@ static int vncConvertSelection(ClientPtr client, Atom selection,
   event.u.selectionNotify.requestor = requestor;
   event.u.selectionNotify.selection = selection;
   event.u.selectionNotify.target = target;
-  event.u.selectionNotify.property = property;
+  event.u.selectionNotify.property = imageAvailable ? realProperty : property;
   WriteEventsToClient(client, 1, &event);
   return Success;
 }
@@ -657,6 +812,10 @@ static void vncSelectionCallback(CallbackListPtr *callbacks,
 {
   SelectionInfoRec *info = (SelectionInfoRec *) args;
 
+  if (imageAvailable && info->selection->selection == xaCLIPBOARD &&
+      !vncWeAreOwner(xaCLIPBOARD))
+    vncHandleClipboardAnnounce(FALSE);
+
   if (info->selection->selection == activeSelection) {
     vncMaybeRequestCache();
     LOG_DEBUG("Local clipboard lost, notifying clients");
@@ -692,6 +851,10 @@ static void vncClientStateCallback(CallbackListPtr * l,
   ClientPtr client = ((NewClientInfoRec*)p)->client;
   if (client->clientState == ClientStateGone) {
     struct VncDataTarget** nextPtr = &vncDataTargetHead;
+    unsigned i;
+    for (i = 0; i < ARRAY_SIZE(transfers); i++)
+      if (transfers[i].client == client)
+        transfers[i].client = NULL;
     for (struct VncDataTarget* cur = vncDataTargetHead; cur; cur = *nextPtr) {
       if (cur->client == client) {
         *nextPtr = cur->next;

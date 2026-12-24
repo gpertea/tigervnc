@@ -58,6 +58,7 @@ public:
   void draw(Surface* dst);
 
   // Clipboard events
+  void handleDIBRequest();
   void handleClipboardRequest();
   void handleClipboardAnnounce(bool available);
   void handleClipboardData(const char* data);
@@ -122,6 +123,10 @@ private:
   bool firstLEDState;
 
   bool pendingClientClipboard;
+#ifdef WIN32
+  unsigned long imageSequence = 0;
+  bool announceImage();
+#endif
   void* fileDragController = nullptr;
 
   int clipboardSource;

@@ -120,6 +120,9 @@ namespace rfb {
     // clipboard on the client. The server may later request the
     // clipboard data via handleClipboardRequest().
     virtual void announceClipboard(bool available);
+    bool canSendDIB() const;
+    void announceDIB();
+    void sendDIB(const uint8_t* data, size_t size);
 
     // sendClipboardData() transfers the clipboard data to the server
     // and should be called whenever the server has requested the
@@ -269,6 +272,7 @@ namespace rfb {
     // called after the client has first announced a clipboard change
     // via announceClipboard().
     virtual void handleClipboardRequest();
+    virtual void handleDIBRequest() {}
 
     // handleClipboardAnnounce() is called to indicate a change in the
     // clipboard on the server. Call requestClipboard() to access the
@@ -348,6 +352,7 @@ namespace rfb {
     std::string serverClipboard;
     bool hasRemoteClipboard;
     bool hasLocalClipboard;
+    bool localDIB = false;
     bool unsolicitedClipboardAttempt;
 
     struct DownKey {

@@ -231,6 +231,10 @@ namespace rfb {
     // the server to send over its clipboard data. It will only be
     // called after the server has first announced a clipboard change
     // via announceClipboard().
+    virtual bool supportsDIB() const { return false; }
+    bool hasDIB() const { return remoteDIB; }
+    bool wantsDIB() const override;
+    virtual void handleDIB(const uint8_t*, size_t) {}
     virtual void handleClipboardRequest();
 
     // handleClipboardAnnounce() is called to indicate a change in the
@@ -290,6 +294,8 @@ namespace rfb {
     AccessRights accessRights;
 
     std::string clientClipboard;
+    bool remoteDIB = false;
+    bool requestedDIB = false;
     bool hasRemoteClipboard;
     bool hasLocalClipboard;
     bool unsolicitedClipboardAttempt;

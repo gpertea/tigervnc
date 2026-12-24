@@ -462,6 +462,11 @@ void CConn::setLEDState(unsigned int state)
   desktop->setLEDState(state);
 }
 
+void CConn::handleDIBRequest()
+{
+  desktop->handleDIBRequest();
+}
+
 void CConn::handleClipboardRequest()
 {
   desktop->handleClipboardRequest();

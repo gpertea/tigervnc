@@ -26,6 +26,9 @@
 #endif
 
 #include <assert.h>
+#include <png.h>
+#include <vector>
+#include <rfb/ClipboardDIB.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -521,6 +524,30 @@ void XserverDesktop::frameTick(uint64_t msc)
 
     iter = next;
   }
+}
+
+void XserverDesktop::announceDIB()
+{
+  vncAnnounceImage();
+}
+
+void XserverDesktop::handleDIB(const uint8_t* dib, size_t size)
+{
+  png_image image = {};
+  if (size >= 124 && rfb::validClipboardDIB(dib, size)) {
+    image.version = PNG_IMAGE_VERSION;
+    image.width = rfb::dibWord(dib + 4);
+    image.height = rfb::dibWord(dib + 8);
+    image.format = PNG_FORMAT_BGRA;
+    std::vector<uint8_t> png(PNG_IMAGE_PNG_SIZE_MAX(image));
+    png_alloc_size_t length = png.size();
+    if (png_image_write_to_memory(&image, png.data(), &length, 0,
+                                  dib + 124, -int(image.width * 4), nullptr)) {
+      vncHandlePNG(png.data(), length);
+      return;
+    }
+  }
+  vncHandlePNG(nullptr, 0);
 }
 
 void XserverDesktop::handleClipboardRequest()

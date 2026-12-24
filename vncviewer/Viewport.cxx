@@ -68,6 +68,8 @@
 
 #if defined(WIN32)
 #include "KeyboardWin32.h"
+#include <rfb/clipboardTypes.h>
+#include <vector>
 #elif defined(__APPLE__)
 #include "KeyboardMacOS.h"
 #else
@@ -267,6 +269,95 @@ void Viewport::showCursor()
   } else {
     window()->cursor(cursor, cursorHotspot.x, cursorHotspot.y);
   }
+}
+
+#ifdef WIN32
+bool Viewport::announceImage()
+{
+  imageSequence = 0;
+  if (!cc->canSendDIB())
+    return false;
+  DWORD sequence = GetClipboardSequenceNumber();
+  if (!IsClipboardFormatAvailable(CF_BITMAP))
+    return false;
+
+  imageSequence = sequence;
+  if (!imageSequence)
+    return false;
+  pendingClientClipboard = false;
+  cc->announceDIB();
+  return true;
+}
+
+// Let Windows synthesize CF_BITMAP from a DIB when necessary. Normalize
+// screenshots to opaque, bottom-up BGRA with no palette or colour profile.
+static bool readScreenshot(std::vector<uint8_t>& bytes)
+{
+  HBITMAP bitmap = (HBITMAP)GetClipboardData(CF_BITMAP);
+  BITMAP bm;
+  if (!bitmap || !GetObject(bitmap, sizeof(bm), &bm) ||
+      bm.bmWidth <= 0 || bm.bmHeight <= 0 ||
+      bm.bmWidth > (LONG)rfb::maxDIBDimension ||
+      bm.bmHeight > (LONG)rfb::maxDIBDimension)
+    return false;
+
+  size_t size = (size_t)bm.bmWidth * bm.bmHeight * 4;
+  if (size + sizeof(BITMAPV5HEADER) > rfb::maxDIBBytes)
+    return false;
+
+  BITMAPV5HEADER header = {};
+  header.bV5Size = sizeof(header);
+  header.bV5Width = bm.bmWidth;
+  header.bV5Height = bm.bmHeight;
+  header.bV5Planes = 1;
+  header.bV5BitCount = 32;
+  header.bV5Compression = BI_BITFIELDS;
+  header.bV5RedMask = 0xff0000;
+  header.bV5GreenMask = 0xff00;
+  header.bV5BlueMask = 0xff;
+  header.bV5AlphaMask = 0xff000000;
+  header.bV5CSType = 0x73524742; // LCS_sRGB
+  header.bV5Intent = LCS_GM_IMAGES;
+  header.bV5SizeImage = size;
+  bytes.resize(sizeof(header) + size);
+  memcpy(bytes.data(), &header, sizeof(header));
+  HDC dc = GetDC(nullptr);
+  if (!dc)
+    return false;
+  int rows = GetDIBits(dc, bitmap, 0, bm.bmHeight,
+                       bytes.data() + sizeof(header), (BITMAPINFO*)&header,
+                       DIB_RGB_COLORS);
+  ReleaseDC(nullptr, dc);
+  for (size_t i = sizeof(header) + 3; i < bytes.size(); i += 4)
+    bytes[i] = 255;
+  return rows == bm.bmHeight;
+}
+#endif
+
+void Viewport::handleDIBRequest()
+{
+#ifdef WIN32
+  std::vector<uint8_t> bytes;
+  if (hasFocus() && sendClipboard && !viewOnly && imageSequence &&
+      OpenClipboard(nullptr)) {
+    bool ok = false;
+    try {
+      ok = imageSequence == GetClipboardSequenceNumber() &&
+           readScreenshot(bytes);
+    } catch (...) {
+      CloseClipboard();
+      throw;
+    }
+    CloseClipboard();
+    if (ok && imageSequence == GetClipboardSequenceNumber()) {
+      cc->sendDIB(bytes.data(), bytes.size());
+      return;
+    }
+  }
+  if (!hasFocus() && sendClipboard && !viewOnly)
+    pendingClientClipboard = true;
+  cc->announceClipboard(false);
+#endif
 }
 
 void Viewport::handleClipboardRequest()
@@ -615,6 +706,15 @@ void Viewport::handleClipboardChange(int source, void *data)
     return;
   }
 
+#ifdef WIN32
+  try {
+    if (self->announceImage())
+      return;
+  } catch (std::exception& e) {
+    abort_connection_with_unexpected_error(e);
+    return;
+  }
+#endif
   if (source != 0 &&
       !Fl::clipboard_contains(Fl::clipboard_plain_text)) {
     vlog.debug("Got non-plain text in local clipboard, ignoring.");
@@ -641,7 +741,16 @@ void Viewport::handleClipboardChange(int source, void *data)
 
 void Viewport::flushPendingClipboard()
 {
-  if (pendingClientClipboard) {
+  if (pendingClientClipboard && sendClipboard && !viewOnly) {
+#ifdef WIN32
+    try {
+      if (announceImage())
+        return;
+    } catch (std::exception& e) {
+      abort_connection_with_unexpected_error(e);
+      return;
+    }
+#endif
     if (clipboardSource != 0 &&
         !Fl::clipboard_contains(Fl::clipboard_plain_text)) {
       vlog.debug("Pending local clipboard has no plain text, ignoring.");

@@ -591,8 +591,20 @@ void VNCServerST::handleClipboardRequest(VNCSConnectionST* client)
     desktop->handleClipboardRequest();
 }
 
+bool VNCServerST::supportsDIB() const
+{
+  return rfb::Server::acceptCutText && desktop->supportsDIB();
+}
+
+void VNCServerST::handleDIB(VNCSConnectionST* client, const uint8_t* data,
+                            size_t size)
+{
+  if (supportsDIB() && client == clipboardClient)
+    desktop->handleDIB(data, size);
+}
+
 void VNCServerST::handleClipboardAnnounce(VNCSConnectionST* client,
-                                          bool available)
+                                          bool available, bool image)
 {
   if (available) {
     if (!rfb::Server::acceptCutText)
@@ -603,7 +615,10 @@ void VNCServerST::handleClipboardAnnounce(VNCSConnectionST* client,
       return;
     clipboardClient = nullptr;
   }
-  desktop->handleClipboardAnnounce(available);
+  if (available && image)
+    desktop->announceDIB();
+  else
+    desktop->handleClipboardAnnounce(available);
 }
 
 void VNCServerST::handleClipboardData(VNCSConnectionST* client,

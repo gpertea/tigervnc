@@ -137,6 +137,8 @@ namespace rfb {
                const uint8_t data[]) override;
     void enableContinuousUpdates(bool enable,
                                  int x, int y, int w, int h) override;
+    bool supportsDIB() const override;
+    void handleDIB(const uint8_t* data, size_t size) override;
     void handleClipboardRequest() override;
     void handleClipboardAnnounce(bool available) override;
     void handleClipboardData(const char* data) override;

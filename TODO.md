@@ -1,37 +1,42 @@
 # TigerVNC TODO
 
-## Deferred
+## Windows screenshot paste into Linux X11
 
-- [ ] **Paste Windows screenshots into Linux X11 applications over RFB.**
-  Capture with Win+Shift+S, focus the intended viewer, then paste with Ctrl+V.
-  Initial scope is Windows to Linux only.
-
-Use the existing [RFB Extended Clipboard extension](https://github.com/rfbproto/rfbproto/blob/master/rfbproto.rst#extended-clipboard-pseudo-encoding).
-It defines DIB v5 (bit 3) without a bitmap file header. At `d2fb00f6`,
-[clipboardTypes.h](common/rfb/clipboardTypes.h) defines `clipboardDIB`, but
-the viewer and server negotiate only UTF-8 text. Keep image traffic on the
-VNC connection, independent of the mapped-file drop helper and its SSH tunnel.
+- [x] Implement one-way bitmap transfer over the VNC connection.
+- [x] Verify PNG pixels and incremental transfers on an isolated Xvnc display.
+- [x] Verify Win+Shift+S, focus return and Ctrl+V in a GTK paste window
+  with the standard Windows viewer.
+- [ ] Repeat with two viewers and an older peer.
 
 ### Implementation
 
-1. In [Viewport.cxx](vncviewer/Viewport.cxx), detect clipboard images on
-   change and focus return. Respect `SendClipboard` and `ViewOnly`. Read or
-   convert the image to DIB v5 on request. Discard stale requests if the
-   clipboard has changed.
-2. In [CConnection.cxx](common/rfb/CConnection.cxx) and
-   [SConnection.cxx](common/rfb/SConnection.cxx), have the server advertise
-   DIB receive support. Use Notify, Request and Provide with the existing
-   zlib framing. Preserve text exchange with peers that lack DIB support.
-3. Review [SMsgReader.cxx](common/rfb/SMsgReader.cxx). The default 256 KiB
-   `MaxCutText` limit applies to both the message and expanded format data.
-   Bound compressed and decoded image sizes separately. Validate dimensions,
-   row stride and buffer lengths before allocation. Preserve text limits.
-4. In [vncSelection.c](unix/xserver/hw/vnc/vncSelection.c), offer `image/png`
-   on X11 `CLIPBOARD`. Convert DIB to PNG and support incremental transfers
-   (`INCR`) for large selections. Honor changes in selection ownership.
+The Windows [viewer](vncviewer/Viewport.cxx) defers inspection until focused,
+honors `SendClipboard` and `ViewOnly`, and checks the clipboard sequence
+before and after conversion. When a peer supports images, a bitmap takes
+precedence over text. Text-only peers retain the existing text path.
 
-### Verification
+[Extended Clipboard](https://github.com/rfbproto/rfbproto/blob/master/rfbproto.rst#extended-clipboard-pseudo-encoding)
+uses DIB v5 (bit 3) without a bitmap file header. The
+[server](common/rfb/SConnection.cxx) advertises receive support with zero
+unsolicited bytes. The [client](common/rfb/CConnection.cxx) sends Notify,
+then answers Request with a single zlib-framed Provide. No file-drop service
+or SSH integration is required.
 
-Test a patched viewer and Xtigervnc on an isolated display. Check immediate
-paste, a 4K screenshot, rapid clipboard replacement, focus changes across
-viewers, malformed and oversized input, and text fallback with older peers.
+The [decoder](common/rfb/SMsgReader.cxx) accepts packed, bottom-up 32-bit
+BGRA screenshots with explicit masks. The viewer sets alpha to opaque.
+The expanded DIB limit is 32 MiB including the 124-byte header. The wire
+limit is 32 MiB minus 64 bytes. Each dimension is limited to 16384 pixels.
+A 3840 × 2160 screenshot fits. The default text limit remains 256 KiB.
+
+[Xvnc](unix/xserver/hw/vnc/vncSelection.c) advertises `image/png` on
+`CLIPBOARD` and uses `INCR` above 64 KiB. Replacing the selection cancels
+pending requests and ends active transfers on the next acknowledgement.
+
+### Regression test
+
+Run [clipboard-dib.py](contrib/tests/clipboard-dib.py) with Python 3,
+python-xlib and Pillow against a disposable Xvnc display. Set `DISPLAY`
+and `XAUTHORITY` for that display. Start the test server with
+`-nolisten tcp -rfbport -1 -rfbunixpath PATH -SecurityTypes None` using
+a socket in a private directory. Pass the socket path as the script argument.
+The script replaces the display clipboard.
