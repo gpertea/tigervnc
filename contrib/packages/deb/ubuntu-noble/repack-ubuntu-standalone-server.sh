@@ -55,7 +55,7 @@ control = re.sub(r"^Version:.*$", f"Version: {version}", control, flags=re.M)
 
 extra = [
     "libgbm1 (>= 17.3.0~rc1)",
-    "libpng16-16t64 (>= 1.6.2-1)",
+    "libpng16-16t64 (>= 1.6.2)",
     "libxcvt0 (>= 0.1.0)",
     "libxshmfence1",
     "libx11-6 (>= 2:1.4.99.1)",
@@ -64,7 +64,8 @@ extra = [
 match = re.search(r"^Depends: (.*)$", control, flags=re.M)
 if not match:
     raise SystemExit("Depends field not found")
-depends = match.group(1)
+# dpkg-shlibdeps for the Noble rebuild requires libstdc++6 >= 11.
+depends = match.group(1).replace("libstdc++6 (>= 5.2)", "libstdc++6 (>= 11)")
 for dependency in extra:
     if dependency.split()[0] not in depends:
         depends += ", " + dependency
