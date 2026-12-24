@@ -11,7 +11,7 @@ usage() {
 base_deb="$(readlink -f -- "$1")"
 upstream_deb="$(readlink -f -- "$2")"
 output_deb="$(readlink -m -- "$3")"
-version="${VERSION:-1.16.2+gpertea3}"
+version="${VERSION:-1.16.2+gpertea4}"
 
 [[ "$(dpkg-deb -f "$base_deb" Package)" == "tigervnc-standalone-server" ]] || {
   echo "error: base package is not tigervnc-standalone-server" >&2
@@ -55,6 +55,7 @@ control = re.sub(r"^Version:.*$", f"Version: {version}", control, flags=re.M)
 
 extra = [
     "libgbm1 (>= 17.3.0~rc1)",
+    "libpng16-16t64 (>= 1.6.2-1)",
     "libxcvt0 (>= 0.1.0)",
     "libxshmfence1",
     "libx11-6 (>= 2:1.4.99.1)",
@@ -117,9 +118,12 @@ esac
 (
   cd "$work/root"
   find . -path ./DEBIAN -prune -o -type f -printf '%P\0' |
-    sort -z |
+    LC_ALL=C sort -z |
     xargs -0 -r md5sum > DEBIAN/md5sums
 )
+
+installed_size=$(du -sk --exclude=DEBIAN "$work/root" | cut -f1)
+sed -i "s/^Installed-Size:.*/Installed-Size: $installed_size/" "$work/root/DEBIAN/control"
 
 mkdir -p "$(dirname -- "$output_deb")"
 dpkg-deb --root-owner-group --build "$work/root" "$output_deb" >/dev/null

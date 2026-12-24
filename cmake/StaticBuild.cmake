@@ -115,12 +115,12 @@ if(BUILD_STATIC)
       # And sockets
       set(GNUTLS_LIBRARIES "${GNUTLS_LIBRARIES} -lws2_32")
 
-      # p11-kit only available as dynamic library for MSYS2 on Windows and dynamic linking of unistring is required
+      # Some MSYS2 distributions only provide p11-kit as a DLL.
       if(P11KIT_LIBRARY)
         set(GNUTLS_LIBRARIES "${GNUTLS_LIBRARIES} -lp11-kit")
       endif()
       if(UNISTRING_LIBRARY)
-        set(GNUTLS_LIBRARIES "${GNUTLS_LIBRARIES} -lunistring")
+        set(GNUTLS_LIBRARIES "${GNUTLS_LIBRARIES} -Wl,-Bstatic -lunistring -liconv -Wl,-Bdynamic")
       endif()
     endif()
 
@@ -191,6 +191,11 @@ endif()
 if(BUILD_STATIC_GCC)
   set(CMAKE_C_LINK_EXECUTABLE "${CMAKE_C_LINK_EXECUTABLE} -static-libgcc")
   set(CMAKE_CXX_LINK_EXECUTABLE "${CMAKE_CXX_LINK_EXECUTABLE} -static-libstdc++ -static-libgcc")
+  if(BUILD_STATIC AND MINGW)
+    # Resolve libstdc++ thread references before GCC adds its implicit
+    # pthread import library. An older DLL on PATH can lack clock_gettime64.
+    set(CMAKE_CXX_LINK_EXECUTABLE "${CMAKE_CXX_LINK_EXECUTABLE} -Wl,-Bstatic -lstdc++ -lwinpthread -Wl,-Bdynamic")
+  endif()
   if(ENABLE_ASAN)
     set(CMAKE_C_LINK_EXECUTABLE "${CMAKE_C_LINK_EXECUTABLE} -static-libasan")
     set(CMAKE_CXX_LINK_EXECUTABLE "${CMAKE_CXX_LINK_EXECUTABLE} -static-libasan")

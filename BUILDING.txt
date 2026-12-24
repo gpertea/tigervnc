@@ -45,6 +45,7 @@ Build requirements (Unix)
 
 -- If building Xvnc/libvnc.so:
    * Xorg server source code, 1.20 or later
+   * libpng 1.6 with simplified write support
    * All build requirements Xorg imposes (see its documentation)
    * patch
 
@@ -70,6 +71,13 @@ Build requirements (Windows)
 ============================
 
 -- MinGW or MinGW-w64
+
+-- For standalone MSYS2 UCRT64 builds, configure with -DBUILD_STATIC=ON
+   and provide static winpthreads, libunistring and libiconv archives.
+   A dynamic libwinpthread-1.dll from another toolchain on PATH can cause
+   a "clock_gettime64" entry point error before the viewer starts.
+   Check imports with objdump -p vncviewer.exe and test the executable
+   outside the build shell without adjacent runtime DLLs.
 
 -- Inno Setup (needed to build the TigerVNC installer)
    Inno Setup can be downloaded from http://www.jrsoftware.org/isinfo.php.
